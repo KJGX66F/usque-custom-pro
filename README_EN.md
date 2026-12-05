@@ -22,7 +22,7 @@ YouTube tutorial: https://youtu.be/eRIjgiVHsbs
 9. **Account library** (v6.25+): store multiple WARP accounts in the browser and switch between them in one click.
 10. **Subscription management** (v6.25+): restore management of a permanent link on a new browser by pasting it; deployers can list every issued subscription (metadata only — tier, filename, expiry) and revoke them individually.
 11. **One-click import** (v6.25+): per-client import buttons / deeplinks next to the QR code (Clash, Shadowrocket, sing-box, v2rayNG), shown only for formats that client can actually import.
-12. **Remote endpoint pool** (v6.25+): the panel fetches `endpoints.json` from this repository at startup and uses it instead of the built-in pool; if the fetch fails it silently falls back to the built-in pool.
+12. **Remote endpoint pool** (v6.25+): the panel fetches `endpoints.json` from this repository at startup and uses it instead of the built-in pool; if the fetch fails it silently falls back to the built-in pool. Since v6.30 the pool status also shows the pool's age in days, and the repository ships `endpoints-warp-ipv4.txt` / `endpoints-warp-ipv6.txt` in the MASQUE endpoint-subscription txt format for usque-app imports (copy buttons in the panel, jsdelivr mirror).
 13. **Chained egress** (v6.25+): optionally send traffic WARP first, then out through your own secondary HTTP / SOCKS5 proxy (for example an Opera proxy you run yourself).
 14. **Beginner wizard, demo mode, update notice, SNI rotation, redacted diagnostics export** (v6.26).
 

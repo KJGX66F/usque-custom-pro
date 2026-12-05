@@ -11,7 +11,7 @@
 <body>
 <main class="wrap pro-wrap">
   <header class="hero pro-hero">
-    <span class="badge">v6.29 · 修复：GitHub 默认走代理 + 规则源换 jsdelivr 镜像</span>
+    <span class="badge">v6.30 · 新增：端点订阅兼容（usque-app 可导入）+ 池子新鲜度显示</span>
     <h1>Usque MASQUE → Clash 小白版</h1>
     <a 
 
@@ -759,6 +759,11 @@
     </details>
 
     <p id="poolStatus" class="pool-status">端点池：内置（正在尝试读取远程清单…）</p>
+    <div class="row tight">
+      <span class="pool-status">端点订阅（usque-app 导入用）：</span>
+      <button id="copyEndpointSub4" type="button">复制 IPv4 订阅链接</button>
+      <button id="copyEndpointSub6" type="button">复制 IPv6 订阅链接</button>
+    </div>
 
     <div id="nodeEstimate" class="estimate">预计生成：13 个节点</div>
 
@@ -896,6 +901,6 @@
 
 <script src="./qrcode.js?v=621"></script>
 <script src="./usque-register.js?v=621"></script>
-<script src="./app.js?v=629"></script>
+<script src="./app.js?v=630"></script>
 </body>
 </html>

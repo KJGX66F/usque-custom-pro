@@ -1417,7 +1417,7 @@ $("fmtClash").addEventListener("click",()=>{try{setFormat("clash");toast(`Clash 
 $("fmtShadowrocket").addEventListener("click",()=>{try{setFormat("shadowrocket");toast(`Shadowrocket 配置已生成，共 ${connectionPairs().length} 个节点。`,"success","格式已生成")}catch(e){toast(e.message,"error","生成失败")}});
 $("fmtSingbox").addEventListener("click",()=>{try{setFormat("singbox");toast("sing-box 兼容配置已生成。","success","格式已生成")}catch(e){toast(e.message,"error","生成失败")}});
 $("fmtVless").addEventListener("click",()=>{try{setFormat("vless");toast("VLESS 本地桥接配置已生成。","success","格式已生成")}catch(e){toast(e.message,"error","生成失败")}});
-const PANEL_VERSION="6.29";
+const PANEL_VERSION="6.30";
 function versionNewer(a,b){
  const pa=String(a).replace(/^v/i,"").split(".").map(n=>parseInt(n,10)||0);
  const pb=String(b).replace(/^v/i,"").split(".").map(n=>parseInt(n,10)||0);
@@ -1626,10 +1626,20 @@ function parseChainProxy(){
  if(!host||!port)return null;
  return {type:$("chainType")?.value==="socks5"?"socks5":"http",host,port,user:($("chainUser")?.value||"").trim(),pass:$("chainPass")?.value||""};
 }
+function poolAgeText(updatedAt){
+ const t=Date.parse(String(updatedAt||""));
+ if(!Number.isFinite(t))return "";
+ const days=Math.max(0,Math.floor((Date.now()-t)/86400000));
+ return `（更新于 ${updatedAt}，距今 ${days} 天${days>30?"，池子较旧请留意":""}）`;
+}
 function setPoolStatus(remote,updatedAt){
  const el=$("poolStatus");if(!el)return;
- el.textContent=remote?`端点池：远程清单${updatedAt?`（更新于 ${updatedAt}）`:""}，已覆盖内置池。`:"端点池：内置（远程清单读取失败或尚未发布，已自动回退）。";
+ el.textContent=remote?`端点池：远程清单${poolAgeText(updatedAt)}，已覆盖内置池。`:"端点池：内置（远程清单读取失败或尚未发布，已自动回退）。";
 }
+const ENDPOINT_SUB_URLS={
+ ipv4:"https://cdn.jsdelivr.net/gh/KJGX66F/usque-custom-pro@main/endpoints-warp-ipv4.txt",
+ ipv6:"https://cdn.jsdelivr.net/gh/KJGX66F/usque-custom-pro@main/endpoints-warp-ipv6.txt"
+};
 async function loadRemotePool(){
  const poolUrls=[
   "https://raw.githubusercontent.com/KJGX66F/usque-custom-pro/main/endpoints.json",
@@ -1813,6 +1823,9 @@ $("downloadMain").addEventListener("click",()=>{
 });
 $("downloadHelper").addEventListener("click",()=>{if(currentFormat==="vless"&&helperText)download("usque-vless-bridge.json",helperText,"application/json")});
 $("downloadVlessBat").addEventListener("click",()=>{if(currentFormat==="vless")download("start-usque-vless-windows.bat",buildVlessWindowsBat(),"text/plain")});
+
+$("copyEndpointSub4")?.addEventListener("click",()=>copyText(ENDPOINT_SUB_URLS.ipv4,$("copyEndpointSub4")));
+$("copyEndpointSub6")?.addEventListener("click",()=>copyText(ENDPOINT_SUB_URLS.ipv6,$("copyEndpointSub6")));
 
 $("downloadEgressScanner").addEventListener("click",()=>{
   window.location.href="./warp-egress-selector.py?v=65";

@@ -1,10 +1,10 @@
-# Usque MASQUE Pro v6.29 — 修复：GitHub 默认走代理 + 规则源换 jsdelivr 镜像
+# Usque MASQUE Pro v6.30 — 新增：端点订阅兼容（usque-app 端点订阅 txt）+ 池子新鲜度显示
 
 **中文** | [English](./README_EN.md)
 
 > 基于 Cloudflare WARP / MASQUE 的可视化注册、配置生成与多客户端转换工具。  
 > 支持 **Cloudflare Pages + Cloudflare Workers 双部署**，浏览器完成 Usque 注册、原生配置保存、MASQUE 多节点生成、Clash/Mihomo 智能分流、Shadowrocket、sing-box、本地 VLESS 桥接，以及可选的 WARP 出口检测。
-> v6.18 起内置**免费落地多源合并**（Au1rxx + 4 个公共源，可加自定义源），v6.21 起支持**扫码获取订阅**（手机扫码直接导入，见核心功能第 10 节），v6.22 起订阅可选 24 小时 / 7 天 / 常驻三档，常驻可更新内容、可轮换吊销；v6.23 起在原生格式下生成订阅会先弹防呆提示；v6.24 起可给公开部署加部署者口令与频率限制；v6.25 起有账户库、全部订阅管理、分客户端一键导入、端点池远程清单与链式出口；v6.26 起有面板新版本提示、新手向导与演示模式、SNI 候选池轮换、脱敏诊断导出，并新增英文 README；v6.27 起做了一轮延迟导向的默认调优（入口优先 / 甜点 48 / 测速放缓 / 按入口分组 / H2 抽样池）；v6.28 起修复中文部署者口令：含中文 / emoji / 全角字符的口令也能正常用（请求头 base64 编码传输）。；v6.29 起 GitHub 不再默认直连（微软服务组首选改成节点选择），规则集与免费落地订阅地址全部改走 jsdelivr 镜像（国内 raw.githubusercontent.com 经常拉不到）。
+> v6.18 起内置**免费落地多源合并**（Au1rxx + 4 个公共源，可加自定义源），v6.21 起支持**扫码获取订阅**（手机扫码直接导入，见核心功能第 10 节），v6.22 起订阅可选 24 小时 / 7 天 / 常驻三档，常驻可更新内容、可轮换吊销；v6.23 起在原生格式下生成订阅会先弹防呆提示；v6.24 起可给公开部署加部署者口令与频率限制；v6.25 起有账户库、全部订阅管理、分客户端一键导入、端点池远程清单与链式出口；v6.26 起有面板新版本提示、新手向导与演示模式、SNI 候选池轮换、脱敏诊断导出，并新增英文 README；v6.27 起做了一轮延迟导向的默认调优（入口优先 / 甜点 48 / 测速放缓 / 按入口分组 / H2 抽样池）；v6.28 起修复中文部署者口令：含中文 / emoji / 全角字符的口令也能正常用（请求头 base64 编码传输）。；v6.29 起 GitHub 不再默认直连（微软服务组首选改成节点选择），规则集与免费落地订阅地址全部改走 jsdelivr 镜像（国内 raw.githubusercontent.com 经常拉不到）；v6.30 起新增端点订阅兼容：仓库根目录 endpoints-warp-ipv4.txt / endpoints-warp-ipv6.txt 可直接给 usque-app 的端点订阅功能导入（面板有复制按钮），端点池状态显示更新日期与距今天数，超 30 天提示池子较旧。
 >
 > # YouTube视频教程 [点击查看](https://youtu.be/eRIjgiVHsbs)
 > # v6.17 视频教程 [点击查看](https://youtu.be/GREPEjjRQwc)
@@ -349,6 +349,16 @@ Workers 版：npx wrangler kv namespace create SUB_KV 创建后，
 - **修法 2**：上述地址全部改走 jsdelivr 镜像（`cdn.jsdelivr.net/gh/<仓库>@<分支>/<路径>`），已逐条验证可打开；图标地址同步改走 jsdelivr。端点池远程清单（`endpoints.json`）仍保留 raw + jsdelivr 双源读取，不用改。
 - **附带修复**：sing-box 配置里引用的 `geoip-private.srs` 上游根本不存在（raw 和 jsdelivr 都是 404，原来就拉不到），已改成上游真实存在的 `geosite-private.srs`，私网 IP 段（10/8、172.16/12、192.168/16、127/8 等）改用内置 `ip_cidr` 规则直连，不再依赖远程文件。
 - **注意**：升级到 v6.29 后重新生成配置即可；已生成的旧配置不受影响（旧配置里的地址还是 raw 的，需要重新生成一次）。
+
+---
+
+## 16. v6.30 端点订阅兼容说明
+
+- **新增端点订阅文件**：仓库根目录新增 `endpoints-warp-ipv4.txt` 与 `endpoints-warp-ipv6.txt`，内容由 `endpoints.json` 的精选组合（curatedPairs）生成，格式与 MASQUE 导航站的端点订阅 txt 一致（`IP:端口@备注 | IP | 端口 | 来源`，IPv6 用 `[地址]:端口`）。usque-app 的端点订阅功能可以直接导入这两个链接（面板端点池状态下方有「复制 IPv4 / IPv6 订阅链接」按钮，走 jsdelivr 镜像）。
+- **只含官方端点**：txt 里只有精选池的官方入口组合，不含 testPairs 里的 WARP+ 入口和 bestcf 第三方域名中转，避免账号类型对不上或把流量交给第三方中转。
+- **池子新鲜度显示**：面板端点池状态现在会显示远程清单的更新日期和距今天数，超过 30 天会提示「池子较旧请留意」，不用再猜池子是不是死了。
+- **维护方式不变**：以后更新端点仍是改 `endpoints.json` 并推送；txt 文件需要按新的 curatedPairs 同步重新生成（格式同上），面板订阅链接不变。
+- **注意**：txt 内容与 `endpoints.json` 同步，当前池子日期以 `endpoints.json` 的 `updatedAt` 为准；usque-app 侧的导入效果请以你自己的设备实测为准。
 
 ---
 
