@@ -2,7 +2,7 @@
 set -eu
 
 echo "=========================================="
-echo " Usque MASQUE Pro v6.7 - Workers Deploy"
+echo " Usque MASQUE Pro - Workers Deploy"
 echo "=========================================="
 
 if ! command -v node >/dev/null 2>&1; then

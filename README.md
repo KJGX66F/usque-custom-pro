@@ -1,4 +1,4 @@
-# Usque MASQUE Pro v6.30
+# Usque MASQUE Pro v6.31
 
 **中文** | [English](./README_EN.md)
 
@@ -57,7 +57,7 @@
 - **恢复常驻订阅管理**：换浏览器 / 设备后粘贴以前的常驻链接即可恢复管理（更新 / 轮换 / 删除）。
 - **全部已发订阅（部署者）**：设置过 `SUB_OWNER_KEY` 的部署者可查看本站发出的全部订阅（只显示档位、文件名、到期时间，不显示内容）并逐条复制或吊销。
 - **分客户端一键导入**：生成订阅后按当前格式给出 Clash / Mihomo、Shadowrocket、sing-box、v2rayNG 的一键导入入口。
-- **部署者口令与限流**：设置环境变量 `SUB_OWNER_KEY` 后，常驻订阅只有输对口令的浏览器能创建 / 轮换（口令支持中文 / emoji）；后端内置单 IP 每小时 60 次订阅写入限制。
+- **部署者口令与限流**：设置环境变量 `SUB_OWNER_KEY` 后，常驻订阅只有输对口令的浏览器能创建 / 更新 / 轮换 / 吊销（口令支持中文 / emoji），泄露的订阅链接本身不能改写或删除配置；后端内置单 IP 每小时 60 次订阅写入限制（绑定 KV 时注册接口同样限流）。
 
 ### 免费落地
 
@@ -128,7 +128,7 @@ Workers 版：npx wrangler kv namespace create SUB_KV 创建后，
 
 **（可选）加部署者口令**
 
-站点只自己用可以跳过；想公开给别人用建议加：Pages 项目「设置 → 环境变量」添加 `SUB_OWNER_KEY`（任意一串只有你知道的口令），或 Workers 用 `npx wrangler secret put SUB_OWNER_KEY`。设置后常驻订阅只有输对口令的浏览器能创建 / 轮换，访客只能建 24 小时 / 7 天订阅，不会把你的 KV 塞满。
+站点只自己用可以跳过；想公开给别人用建议加：Pages 项目「设置 → 环境变量」添加 `SUB_OWNER_KEY`（任意一串只有你知道的口令），或 Workers 用 `npx wrangler secret put SUB_OWNER_KEY`。设置后常驻订阅只有输对口令的浏览器能创建 / 更新 / 轮换 / 吊销，访客只能建 24 小时 / 7 天订阅，不会把你的 KV 塞满。
 
 ### 方式二：Cloudflare Workers
 
@@ -281,6 +281,10 @@ usque-custom-pro/
 ├─ endpoints-warp-ipv4.txt     # usque-app 端点订阅（IPv4）
 ├─ endpoints-warp-ipv6.txt     # usque-app 端点订阅（IPv6）
 │
+├─ scripts/
+│  ├─ sync-frontend.mjs       # pages/ → workers/ 同步（--check 供 CI 拦截漂移）
+│  └─ check.mjs               # 零依赖检查：语法/同步/订阅接口/配置生成
+│
 ├─ pages/
 │  ├─ index.html
 │  ├─ app.js
@@ -316,7 +320,7 @@ usque-custom-pro/
 - **Fork + Pages 部署**：GitHub 打开你的 Fork → 点 **Sync fork** → **Update branch**，Cloudflare 自动重新部署，地址不变。
 - **手动部署**：下载新版本覆盖本地 `pages/` 与 `workers/`，提交推送即可（GitHub Desktop：Commit to main → Push origin）。
 
-注意：`pages/` 与 `workers/public/` 是同一套前端的两份拷贝，改前端时两份都要同步。
+注意：`pages/` 是唯一源，`workers/public/` 与 `workers/src/worker.js` 是生成拷贝。改完 `pages/` 后在仓库根目录运行 `node scripts/sync-frontend.mjs` 同步（不要直接改 `workers/` 里的拷贝）；`node scripts/check.mjs` 可本地跑全部检查（语法、双份同步、订阅接口、Clash 配置生成与 YAML 合法性），CI 也会自动跑。
 
 ---
 
@@ -410,6 +414,7 @@ warp-egress-report-*.csv
 
 ## 更新日志
 
+- **v6.31（2026-12-13）**：代码检查与优化——修复「ChatGPT / OpenAI 出口」「其它 AI 服务」设置读了却没写进 Clash 规则的问题（默认 DIRECT 此前实际不生效），AI 专用测速组真正生成，自定义 IP 规则接入规则表；修复 CSP `connect-src` 只允许同源、把端点池远程清单与新版本检查全部拦掉的问题，静态资源改为可缓存（带版本参数）；订阅接口堵住 `tier=constructor` 之类原型链绕过（此前可绕过部署者口令建永不过期订阅），设置口令后更新 / 吊销也需口令；出口检测脚本按当前策略组名重写（旧组名已不存在，此前逐节点全失败），检测后恢复原选择、无节点探测成功时不乱改配置；新增同步脚本与零依赖检查 + CI，Pages/Workers 两份拷贝不再靠手工同步。
 - **v6.30（2026-12-05）**：端点订阅兼容——新增 `endpoints-warp-ipv4.txt` / `endpoints-warp-ipv6.txt`（usque-app 可直接导入，面板有复制按钮）；端点池状态显示更新日期与距今天数，超 30 天提示池子较旧。
 - **v6.29（2026-11-19）**：GitHub 不再默认直连（微软服务组首选改成节点选择）；规则集、免费落地订阅、sing-box 规则集与图标地址全部改走 jsdelivr 镜像；修复 sing-box 引用的不存在的 `geoip-private.srs`（改走 `geosite-private` + 内置私网 IP 段规则）。
 - **v6.28**：修复中文部署者口令——含中文 / emoji / 全角字符的口令改为 base64 编码进请求头，后端解码比对；纯英文数字口令行为不变，新旧版本互相兼容。

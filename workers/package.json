@@ -1,13 +1,17 @@
 {
-  "name": "usque-masque-pro-v67",
+  "name": "usque-masque-pro",
   "private": true,
-  "version": "6.7.0",
+  "version": "6.31.0",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "check": "node --check src/worker.js"
+    "check": "node --check src/worker.js && node ../scripts/check.mjs",
+    "sync": "node ../scripts/sync-frontend.mjs"
   },
   "devDependencies": {
     "wrangler": "latest"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }

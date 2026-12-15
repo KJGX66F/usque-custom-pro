@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+.dev.vars
+.env
+*.log
+__pycache__/
+usque-config.json
+warp-egress-report-*.json
+warp-egress-report-*.csv

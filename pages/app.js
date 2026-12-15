@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const q = v => JSON.stringify(String(v ?? ""));
 const bool = v => v ? "true" : "false";
 
-let source=null, sourceText="", currentFormat="native", helperText="", cooldownTimer=null;
+let source=null, sourceText="", currentFormat="native", helperText="", cooldownTimer=null, lastNodeCount=0;
 let bridgeUuid=crypto.randomUUID?crypto.randomUUID():"11111111-1111-4111-8111-111111111111";
 
 const ENDPOINTS={
@@ -62,7 +62,7 @@ const CLASH_IP_RULESETS=[
 function download(name,text,type="text/plain"){
  try{
   const b=new Blob([text],{type:type+";charset=utf-8"}),u=URL.createObjectURL(b),a=document.createElement("a");
-  a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),900);
+  a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);
   toast(`已开始下载：${name}`,"success","下载已触发");
  }catch(e){
   toast("下载失败："+e.message,"error","下载失败");
@@ -91,7 +91,8 @@ function toast(message,type="success",title=""){
  const el=document.createElement("div"); el.className=`toast ${type}`;
  const icons={success:"✅",warning:"⚠️",error:"❌",info:"ℹ️"};
  const titles={success:"操作成功",warning:"需要注意",error:"操作失败",info:"提示"};
- el.innerHTML=`<span class="toast-icon">${icons[type]||"ℹ️"}</span><div class="toast-body"><strong>${title||titles[type]||"提示"}</strong><span></span></div><button class="toast-close" type="button" aria-label="关闭">×</button>`;
+ el.innerHTML=`<span class="toast-icon">${icons[type]||"ℹ️"}</span><div class="toast-body"><strong></strong><span></span></div><button class="toast-close" type="button" aria-label="关闭">×</button>`;
+ el.querySelector(".toast-body strong").textContent=String(title||titles[type]||"提示");
  el.querySelector(".toast-body span").textContent=String(message);
  el.querySelector(".toast-close").addEventListener("click",()=>el.remove());
  stack.appendChild(el); while(stack.children.length>4)stack.firstElementChild.remove();
@@ -127,9 +128,22 @@ function normalizeCustomIpTarget(v){
 function normalizeIpCidr(v){
  let s=String(v||"").trim();
  if(!s)return "";
- if(s.includes(":"))return s.includes("/")?s:s+"/128";
- if(/^\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?$/.test(s))return s.includes("/")?s:s+"/32";
- return "";
+ const slash=s.lastIndexOf("/");
+ const addr=slash>=0?s.slice(0,slash):s;
+ const prefix=slash>=0?s.slice(slash+1):"";
+ if(addr.includes(":")){
+   // IPv6: hex groups, "::" compression and an optional embedded IPv4 tail.
+   if(!/^[0-9a-fA-F:.]+$/.test(addr)||addr.includes(":::"))return "";
+   if((addr.match(/::/g)||[]).length>1)return "";
+   const pfx=prefix===""?128:Number(prefix);
+   if(!/^\d+$/.test(prefix||"128")||pfx<0||pfx>128)return "";
+   return addr+"/"+pfx;
+ }
+ const m=addr.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+ if(!m||m.slice(1).some(o=>Number(o)>255))return "";
+ const pfx=prefix===""?32:Number(prefix);
+ if(!/^\d+$/.test(prefix||"32")||pfx<0||pfx>32)return "";
+ return addr+"/"+pfx;
 }
 function parseCustomIpRules(text){
  const rules=[],errors=[];
@@ -155,9 +169,17 @@ function customIpTargetGroup(target){
  if(target==="WARP")return "🚀 WARP自动";
  return "DIRECT";
 }
+// NOTE: country/FREE targets only exist when free landing generated those
+// groups; buildClash rejects them otherwise instead of emitting dangling
+// rule targets.
 
 function parseUsque(text){
  const d=JSON.parse(text);
+ if(!d||typeof d!=="object"||Array.isArray(d))throw new Error("config.json 不是有效的 JSON 对象");
+ for(const k of ["private_key","endpoint_pub_key","endpoint_v4","endpoint_v6","endpoint_h2_v4","endpoint_h2_v6","ipv4","ipv6"]){
+   if(d[k]!==undefined&&typeof d[k]!=="string")throw new Error(`config.json 字段 ${k} 类型无效`);
+   if(typeof d[k]==="string"&&d[k].length>8192)throw new Error(`config.json 字段 ${k} 过长`);
+ }
  if(!d.private_key||!d.endpoint_pub_key)throw new Error("config.json 缺少 private_key / endpoint_pub_key");
  if(!d.endpoint_v4&&!d.endpoint_v6&&!d.endpoint_h2_v4&&!d.endpoint_h2_v6)throw new Error("config.json 没有可用 endpoint");
  return d;
@@ -183,7 +205,7 @@ function selectedDns(){
  if($("dnsPreset").value==="custom")return uniq($("customDns").value.split(",").map(x=>x.trim()));
  return DNS_PRESETS[$("dnsPreset").value]||["1.1.1.1"];
 }
-function selectedMtu(){return Number($("mtuPreset").value==="custom"?$("customMtu").value:$("mtuPreset").value)||1280}
+function selectedMtu(){const n=Math.round(Number($("mtuPreset").value==="custom"?$("customMtu").value:$("mtuPreset").value)||1280);return Math.max(576,Math.min(1500,n))}
 
 function extraEndpointList(){
  return uniq(
@@ -445,7 +467,7 @@ function opts(){
   customIpRules:customParsed.rules,
   customIpErrors:customParsed.errors,
   chain:parseChainProxy(),
-  profile:$("profileName").value.trim()||"MASQUE-Pro"
+  profile:($("profileName").value.replace(/[\u0000-\u001f\u007f]/g,"").trim()||"MASQUE-Pro")
  };
 }
 function controllerHostPort(url){
@@ -467,7 +489,7 @@ function egressPreferences(){
    $("egressCountry3").value
  ]);
  return {
-   version:"6.5",
+   version:"6.31",
    preferred_countries:countries,
    chatgpt_first:$("egressChatgptFirst").checked,
    apply_all:$("egressApplyAll").checked,
@@ -477,18 +499,23 @@ function egressPreferences(){
  };
 }
 
+function batSafe(v){
+ // Values embedded in a generated .bat must not be able to break out of
+ // their quoted argument or trigger %VAR% expansion / command chaining.
+ return String(v||"").replace(/["%\r\n&|^<>]/g,"");
+}
 function buildEgressBat(){
  const cfg=egressPreferences();
  const countries=(cfg.preferred_countries||[]).join(",");
- const secretArg=cfg.secret?` --secret "${cfg.secret.replace(/"/g,'""')}"`:"";
+ const secretArg=cfg.secret?` --secret "${batSafe(cfg.secret)}"`:"";
  const preferArg=countries?` --prefer "${countries}"`:"";
  const chatArg=cfg.chatgpt_first?" --chatgpt-first":"";
  const allArg=cfg.apply_all?" --apply-all":"";
  return `@echo off
 chcp 65001 >nul
-title Usque WARP Egress Selector v6.5
+title Usque WARP Egress Selector v6.31
 echo ==========================================
-echo   WARP 出口国家/地区检测与优选 v6.5
+echo   WARP 出口国家/地区检测与优选 v6.31
 echo ==========================================
 echo.
 where python >nul 2>nul
@@ -503,11 +530,11 @@ if not exist "warp-egress-selector.py" (
   pause
   exit /b 1
 )
-echo Controller: ${cfg.controller}
-echo Local Proxy: ${cfg.proxy}
+echo Controller: ${batSafe(cfg.controller)}
+echo Local Proxy: ${batSafe(cfg.proxy)}
 echo Preferred: ${countries||"ANY"}
 echo.
-python "warp-egress-selector.py" --controller "${cfg.controller}" --proxy "${cfg.proxy}"${secretArg}${preferArg}${chatArg}${allArg}
+python "warp-egress-selector.py" --controller "${batSafe(cfg.controller)}" --proxy "${batSafe(cfg.proxy)}"${secretArg}${preferArg}${chatArg}${allArg}
 echo.
 echo 检测完成后会在当前目录生成 JSON 和 CSV 报告。
 pause
@@ -529,12 +556,13 @@ function updateEstimate(){
    `预计生成：${actual} 个节点${shortage} · ${$("networkMode").selectedOptions[0].textContent} · ${$("ruleMode").selectedOptions[0].textContent}`;
 }
 
-function makeNode(a,name,server,port,o,idx=0){
- const ips=innerIps();
+function nodeContext(){return {ips:innerIps(),pubKey:pemBody(source.endpoint_pub_key)}}
+function makeNode(a,name,server,port,o,idx=0,ctx=nodeContext()){
+ const ips=ctx.ips;
  const udp=o.network==="h3-l4proxy"?false:o.udp;
  a.push(
   `  - name: ${q(name)}`,"    type: masque",`    server: ${q(server)}`,`    port: ${Number(port)}`,
-  `    private-key: ${q(source.private_key)}`,`    public-key: ${q(pemBody(source.endpoint_pub_key))}`
+  `    private-key: ${q(source.private_key)}`,`    public-key: ${q(ctx.pubKey)}`
  );
  if(ips.v4)a.push(`    ip: ${q(ips.v4)}`);
  if(ips.v6)a.push(`    ipv6: ${q(ips.v6)}`);
@@ -556,7 +584,7 @@ function makeNode(a,name,server,port,o,idx=0){
 function iconUrl(name){
  const base="https://cdn.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/";
  const map={
-  "自动选择":"Rocket.png","AI自动选择":"ChatGPT.png","地区优选":"Global.png","出口检测":"Speedtest.png","PROXY":"Proxy.png","AI":"ChatGPT.png","YouTube":"YouTube.png","Emby":"Emby.png","TikTok":"TikTok.png",
+  "♻️ 自动选择":"Rocket.png","🤖 AI节点优选":"ChatGPT.png","🌎 WARP可手动":"Global.png","PROXY":"Proxy.png","AI":"ChatGPT.png","YouTube":"YouTube.png","Emby":"Emby.png","TikTok":"TikTok.png",
   "Netflix":"Netflix.png","Disney":"Disney.png","Spotify":"Spotify.png","GitHub":"GitHub.png","Telegram":"Telegram.png",
   "Google":"Google_Search.png","Twitter":"Twitter.png","Instagram":"Instagram.png","Facebook":"Facebook.png","Apple":"Apple_1.png",
   "Microsoft":"Microsoft.png","Steam":"Steam.png","Xbox":"Xbox.png","PlayStation":"PlayStation_1.png","Nintendo":"Nintendo.png",
@@ -564,9 +592,9 @@ function iconUrl(name){
  };
  return base+(map[name]||"Proxy.png");
 }
-function groupHeader(a,name,type="select"){
+function groupHeader(a,name,type="select",o=null){
  a.push(`  - name: ${q(name)}`,`    type: ${type}`);
- if(opts().icons)a.push(`    icon: ${q(iconUrl(name))}`);
+ if(o&&o.icons)a.push(`    icon: ${q(iconUrl(name))}`);
 }
 function appendRawNodes(a,names,indent="      "){
  for(const n of names)a.push(`${indent}- ${q(n)}`);
@@ -737,21 +765,6 @@ function appendCountryChoices(a,o,indent="      "){
  for(const code of o.freeCountries)a.push(`${indent}- ${q(countryRuleName(code))}`);
 }
 
-function appendServiceSelector(a,name,names,o,{directFirst=false}={}){
- groupHeader(a,name);
- a.push("    proxies:");
- if(directFirst)a.push("      - DIRECT");
- if(freeForService(o,name)){
-   for(const n of freeGroupEntries(name))a.push(`      - ${q(n)}`);
- }
- if(name==="AI" && o.aiHealth!=="off")a.push('      - "AI自动选择"');
- a.push('      - "地区优选"');
- if(o.autoSelect)a.push('      - "自动选择"');
- a.push('      - "PROXY"');
- appendRawNodes(a,names);
- if(!directFirst)a.push("      - DIRECT");
-}
-
 function appendCustomIpRules(a,o){
  if(!o.customIpEnabled||!o.customIpRules.length)return;
  a.push("  # Custom IP / CIDR routing");
@@ -774,6 +787,21 @@ function buildEndpointSubgroups(names){
  if(!groups.length)return {groups:[],singles:names};
  return {groups,singles};
 }
+// Map the panel's ChatGPT / other-AI exit choices onto groups that actually
+// exist in the generated config. (These settings used to be read into opts
+// but never applied, so ChatGPT silently followed the AI group instead of
+// the selected DIRECT default.)
+function aiRouteTarget(choice,o,freeOn){
+ if(choice==="DIRECT")return "DIRECT";
+ if(choice==="PROXY")return "PROXY";
+ if(choice==="地区优选")return "🌎 WARP可手动";
+ if(choice==="AI自动选择"){
+   if(freeOn&&freeForService(o,"AI"))return "🤖 AI自动优选";
+   if(o.aiHealth!=="off")return "🤖 AI节点优选";
+   return "🚀 WARP自动";
+ }
+ return "🤖 AI";
+}
 function clashGroupsAndRules(names,o){
  const a=["","proxy-groups:"];
  const freeOn=o.freeEnabled&&(o.freeCountries.length>0||(o.freeCustomSources||[]).length>0);
@@ -785,7 +813,7 @@ function clashGroupsAndRules(names,o){
    "    timeout: 3000","    lazy: true","    max-failed-times: 2","    proxies:");
   appendRawNodes(a,g.members);
  }
- groupHeader(a,"🚀 WARP自动","url-test");
+ groupHeader(a,"🚀 WARP自动","url-test",o);
  a.push(
    "    hidden: true",
    `    url: ${q(o.healthUrl)}`,
@@ -800,42 +828,42 @@ function clashGroupsAndRules(names,o){
   appendRawNodes(a,names);
  }
 
- groupHeader(a,"🌎 WARP可手动");
+ groupHeader(a,"🌎 WARP可手动","select",o);
  a.push("    proxies:",'      - "🚀 WARP自动"');
  appendRawNodes(a,names);
 
- groupHeader(a,"WARP中转");
+ groupHeader(a,"WARP中转","select",o);
  a.push("    hidden: true","    proxies:",'      - "🚀 WARP自动"','      - "🌎 WARP可手动"');
 
  if(freeOn){
-   groupHeader(a,"⚡ 免费落地自动","url-test");
+   groupHeader(a,"⚡ 免费落地自动","url-test",o);
    a.push(
      "    hidden: true","    url: https://www.gstatic.com/generate_204","    expected-status: 204",
      "    interval: 300","    tolerance: 50","    timeout: 3000","    lazy: true","    max-failed-times: 2","    use:"
    );
    appendProviderUse(a,o,"general");
 
-   groupHeader(a,"🤖 AI自动优选","url-test");
+   groupHeader(a,"🤖 AI自动优选","url-test",o);
    a.push(
      "    hidden: true","    url: https://chatgpt.com/","    expected-status: 200-399",
      "    interval: 300","    tolerance: 50","    timeout: 5000","    lazy: true","    max-failed-times: 2","    use:"
    );
    appendProviderUse(a,o,"ai");
 
-   groupHeader(a,"🎬 流媒体自动优选","url-test");
+   groupHeader(a,"🎬 流媒体自动优选","url-test",o);
    a.push(
      "    hidden: true","    url: https://www.netflix.com/","    expected-status: 200-399",
      "    interval: 300","    tolerance: 50","    timeout: 5000","    lazy: true","    max-failed-times: 2","    use:"
    );
    appendProviderUse(a,o,"stream");
 
-   groupHeader(a,"🌍 免费落地可手动");
+   groupHeader(a,"🌍 免费落地可手动","select",o);
    a.push("    proxies:",'      - "🤖 AI自动优选"','      - "🎬 流媒体自动优选"','      - "⚡ 免费落地自动"',"    use:");
    appendProviderUse(a,o,"general");
 
    // Only countries checked on the web panel are generated.
    for(const code of o.freeCountries){
-     groupHeader(a,countryRuleName(code),"url-test");
+     groupHeader(a,countryRuleName(code),"url-test",o);
      a.push(
        "    hidden: true",
        "    url: https://www.gstatic.com/generate_204","    expected-status: 204",
@@ -846,15 +874,16 @@ function clashGroupsAndRules(names,o){
  }
 
  // Reference-style common strategies
- groupHeader(a,"♻️ 自动选择","url-test");
- a.push(
+ groupHeader(a,"♻️ 自动选择",o.autoSelect?"url-test":"select",o);
+ if(o.autoSelect)a.push(
    "    url: https://www.gstatic.com/generate_204","    expected-status: 204",
-   `    interval: ${Number(o.healthInterval)||300}`,`    tolerance: ${Number(o.tolerance)||50}`,"    timeout: 3000","    lazy: true","    max-failed-times: 2","    proxies:"
+   `    interval: ${Number(o.healthInterval)||300}`,`    tolerance: ${Number(o.tolerance)||50}`,"    timeout: 3000","    lazy: true","    max-failed-times: 2"
  );
+ a.push("    proxies:");
  if(freeOn)appendCountryChoices(a,o);
  a.push('      - "🚀 WARP自动"');
 
- groupHeader(a,"🛡️ 故障转移","fallback");
+ groupHeader(a,"🛡️ 故障转移","fallback",o);
  a.push(
    "    url: https://www.gstatic.com/generate_204","    expected-status: 204",
    "    interval: 60","    timeout: 3000","    lazy: true","    max-failed-times: 1","    proxies:"
@@ -862,7 +891,7 @@ function clashGroupsAndRules(names,o){
  if(freeOn)appendCountryChoices(a,o);
  a.push('      - "🚀 WARP自动"');
 
- groupHeader(a,"⚖️ 负载均衡","load-balance");
+ groupHeader(a,"⚖️ 负载均衡","load-balance",o);
  a.push(
    "    strategy: consistent-hashing",
    "    url: https://www.gstatic.com/generate_204","    interval: 300","    timeout: 3000","    lazy: true"
@@ -874,30 +903,44 @@ function clashGroupsAndRules(names,o){
    a.push("    proxies:",'      - "🚀 WARP自动"');
  }
 
- groupHeader(a,"🚀 节点选择");
+ groupHeader(a,"🚀 节点选择","select",o);
  a.push("    proxies:",'      - "♻️ 自动选择"','      - "🛡️ 故障转移"','      - "⚖️ 负载均衡"');
  if(freeOn)appendCountryChoices(a,o);
  if(freeOn)a.push('      - "🌍 免费落地可手动"');
  if(o.chain)a.push('      - "⛓ 链式出口"');
  a.push('      - "🌎 WARP可手动"','      - "🚀 WARP自动"',"      - DIRECT");
 
- groupHeader(a,"🎯 全球直连");
+ groupHeader(a,"🎯 全球直连","select",o);
  a.push("    proxies:","      - DIRECT");
 
- groupHeader(a,"🛑 全球拦截");
+ groupHeader(a,"🛑 全球拦截","select",o);
  a.push("    proxies:","      - REJECT","      - REJECT-DROP");
 
+ // AI-dedicated reachability test over the raw MASQUE nodes.
+ if(o.aiHealth!=="off"){
+   groupHeader(a,"🤖 AI节点优选","url-test",o);
+   a.push(
+     "    hidden: true",`    url: ${q(aiHealthUrl(o.aiHealth))}`,"    expected-status: 200-399",
+     `    interval: ${Number(o.healthInterval)||300}`,`    tolerance: ${Number(o.tolerance)||50}`,
+     "    timeout: 5000","    lazy: true","    max-failed-times: 2","    proxies:"
+   );
+   appendRawNodes(a,names);
+ }
+
  // AI
- groupHeader(a,"🤖 AI");
+ groupHeader(a,"🤖 AI","select",o);
  a.push("    proxies:");
  if(freeOn&&freeForService(o,"AI"))a.push('      - "🤖 AI自动优选"');
+ if(o.aiHealth!=="off")a.push('      - "🤖 AI节点优选"');
  if(freeOn)appendCountryChoices(a,o);
  a.push('      - "🚀 节点选择"');
  if(freeOn)a.push('      - "🌍 免费落地可手动"');
- a.push('      - "🌎 WARP可手动"','      - "🎯 全球直连"');
+ // "ChatGPT 直连失败时 AI 组保留 WARP 节点" off = no raw WARP entry here.
+ if(o.chatgptRoute!=="DIRECT"||o.chatgptDirectFallback)a.push('      - "🌎 WARP可手动"');
+ a.push('      - "🎯 全球直连"');
 
  // Streaming
- groupHeader(a,"🎬 流媒体");
+ groupHeader(a,"🎬 流媒体","select",o);
  a.push("    proxies:");
  if(freeOn)a.push('      - "🎬 流媒体自动优选"');
  if(freeOn)appendCountryChoices(a,o);
@@ -906,7 +949,7 @@ function clashGroupsAndRules(names,o){
  a.push('      - "🌎 WARP可手动"','      - "🎯 全球直连"');
 
  // YouTube stays speed-first by default.
- groupHeader(a,"⚡ YouTube-WARP极速","url-test");
+ groupHeader(a,"⚡ YouTube-WARP极速","url-test",o);
  a.push(
    "    hidden: true","    url: https://www.gstatic.com/generate_204","    expected-status: 204",
    "    interval: 60","    tolerance: 10","    timeout: 3000","    lazy: true","    max-failed-times: 1","    proxies:"
@@ -914,7 +957,7 @@ function clashGroupsAndRules(names,o){
  appendRawNodes(a,names);
 
  if(freeOn){
-   groupHeader(a,"⚡ YouTube-免费极速","url-test");
+   groupHeader(a,"⚡ YouTube-免费极速","url-test",o);
    a.push(
      "    hidden: true","    url: https://www.gstatic.com/generate_204","    expected-status: 204",
      "    interval: 60","    tolerance: 10","    timeout: 3000","    lazy: true","    max-failed-times: 1","    use:"
@@ -922,7 +965,7 @@ function clashGroupsAndRules(names,o){
    appendProviderUse(a,o,"general");
  }
 
- groupHeader(a,"▶️ YouTube高速");
+ groupHeader(a,"▶️ YouTube高速","select",o);
  a.push("    proxies:",'      - "⚡ YouTube-WARP极速"');
  if(freeOn){
    a.push('      - "⚡ YouTube-免费极速"');
@@ -931,41 +974,43 @@ function clashGroupsAndRules(names,o){
  a.push('      - "🚀 节点选择"','      - "🌎 WARP可手动"','      - "🎯 全球直连"');
 
  // Reference-style service groups
- groupHeader(a,"✈️ 电报信息");
+ groupHeader(a,"✈️ 电报信息","select",o);
  a.push("    proxies:",'      - "🚀 节点选择"');
  if(freeOn)appendCountryChoices(a,o);
  a.push('      - "♻️ 自动选择"','      - "🌎 WARP可手动"','      - "🎯 全球直连"');
 
- groupHeader(a,"Ⓜ️ 微软服务");
+ groupHeader(a,"Ⓜ️ 微软服务","select",o);
  a.push("    proxies:",'      - "🚀 节点选择"','      - "🎯 全球直连"');
  if(freeOn)appendCountryChoices(a,o);
  a.push('      - "♻️ 自动选择"','      - "🌎 WARP可手动"');
 
- groupHeader(a,"🍎 苹果服务");
+ groupHeader(a,"🍎 苹果服务","select",o);
  a.push("    proxies:",'      - "🚀 节点选择"','      - "🎯 全球直连"');
  if(freeOn)appendCountryChoices(a,o);
  a.push('      - "♻️ 自动选择"','      - "🌎 WARP可手动"');
 
- groupHeader(a,"☁️ CloudflareCDN");
+ groupHeader(a,"☁️ CloudflareCDN","select",o);
  a.push("    proxies:",'      - "🚀 节点选择"','      - "♻️ 自动选择"');
  if(freeOn)appendCountryChoices(a,o);
  a.push('      - "🌎 WARP可手动"','      - "🎯 全球直连"');
 
- groupHeader(a,"🌐 国外网站");
+ groupHeader(a,"🌐 国外网站","select",o);
  a.push("    proxies:",'      - "🚀 WARP自动"','      - "🚀 节点选择"','      - "♻️ 自动选择"');
  if(freeOn)appendCountryChoices(a,o);
  a.push('      - "🌎 WARP可手动"','      - "🎯 全球直连"');
 
- groupHeader(a,"🐟 漏网之鱼");
+ groupHeader(a,"🐟 漏网之鱼","select",o);
  a.push("    proxies:",'      - "🚀 节点选择"','      - "♻️ 自动选择"');
  if(freeOn)appendCountryChoices(a,o);
  a.push('      - "🌎 WARP可手动"','      - "🎯 全球直连"');
 
- groupHeader(a,"PROXY");
+ groupHeader(a,"PROXY","select",o);
  a.push("    hidden: true","    proxies:",'      - "🚀 节点选择"','      - "🌐 国外网站"','      - "🚀 WARP自动"',"      - DIRECT");
 
  if(o.ruleMode==="global"){
-   a.push("","rules:","  - MATCH,🚀 节点选择","");
+   a.push("","rules:");
+   appendCustomIpRules(a,o);
+   a.push("  - MATCH,🚀 节点选择","");
    return a;
  }
 
@@ -986,8 +1031,11 @@ function clashGroupsAndRules(names,o){
      "    url: https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/youtube.mrs"
    );
    if(freeOn&&o.freeUseWarp)a.push('    proxy: "WARP中转"');
+   a.push("","rules:");
+   appendCustomIpRules(a,o);
    a.push(
-     "","rules:",
+     `  - DOMAIN-SUFFIX,chatgpt.com,${aiRouteTarget(o.chatgptRoute,o,freeOn)}`,
+     `  - DOMAIN-SUFFIX,openai.com,${aiRouteTarget(o.chatgptRoute,o,freeOn)}`,
      "  - RULE-SET,youtube,▶️ YouTube高速",
      "  - RULE-SET,cn,🎯 全球直连",
      "  - RULE-SET,cn_ip,🎯 全球直连,no-resolve",
@@ -1014,6 +1062,7 @@ function clashGroupsAndRules(names,o){
  }
 
  a.push("","rules:");
+ appendCustomIpRules(a,o);
  if(o.adBlock){
    a.push("  - RULE-SET,category-ads-all,🛑 全球拦截","  - RULE-SET,ad_ip,🛑 全球拦截,no-resolve");
  }
@@ -1021,11 +1070,11 @@ function clashGroupsAndRules(names,o){
    "  - RULE-SET,private_ip,🎯 全球直连,no-resolve",
    "",
    "  # AI",
-   "  - DOMAIN-SUFFIX,chatgpt.com,🤖 AI",
-   "  - DOMAIN-SUFFIX,openai.com,🤖 AI",
-   "  - DOMAIN-SUFFIX,oaistatic.com,🤖 AI",
-   "  - DOMAIN-SUFFIX,oaiusercontent.com,🤖 AI",
-   "  - RULE-SET,category-ai-!cn,🤖 AI",
+   `  - DOMAIN-SUFFIX,chatgpt.com,${aiRouteTarget(o.chatgptRoute,o,freeOn)}`,
+   `  - DOMAIN-SUFFIX,openai.com,${aiRouteTarget(o.chatgptRoute,o,freeOn)}`,
+   `  - DOMAIN-SUFFIX,oaistatic.com,${aiRouteTarget(o.chatgptRoute,o,freeOn)}`,
+   `  - DOMAIN-SUFFIX,oaiusercontent.com,${aiRouteTarget(o.chatgptRoute,o,freeOn)}`,
+   `  - RULE-SET,category-ai-!cn,${aiRouteTarget(o.otherAiRoute,o,freeOn)}`,
    "",
    "  # YouTube",
    "  - RULE-SET,youtube,▶️ YouTube高速",
@@ -1068,12 +1117,13 @@ function clashGroupsAndRules(names,o){
 function buildClash(){
  if(!source)throw new Error("请先加载原生 config.json");
  const o=opts(),pairs=connectionPairs(),names=[];
+ lastNodeCount=pairs.length;
  if(o.customIpEnabled&&o.customIpErrors.length)throw new Error("自定义 IP 分流规则有误："+o.customIpErrors[0]);
  if(o.customIpEnabled&&!o.freeEnabled&&o.customIpRules.some(r=>["US","JP","SG","HK","TW","KR","FREE"].includes(r.target))){
    throw new Error("自定义 IP 规则使用了地区/免费出口，但免费落地节点已关闭。请启用免费落地，或把目标改成 WARP / DIRECT。");
  }
  const a=[
-  `# ${o.profile} - Clash / Mihomo MASQUE v6.21 QR-Subscription`,
+  `# ${o.profile} - Clash / Mihomo MASQUE v6.31`,
   "mixed-port: 7890","allow-lan: false","mode: rule","log-level: info","ipv6: true","unified-delay: true","tcp-concurrent: true","keep-alive-interval: 15","keep-alive-idle: 15"
  ];
  if(o.enableControllerApi){
@@ -1088,7 +1138,8 @@ function buildClash(){
   "","proxies:"
  );
  currentPairServers=pairs.map(p=>String(p[0]));
- pairs.forEach(([server,port],i)=>{const n=nodeName(server,port,i);names.push(n);makeNode(a,n,server,port,o,i)});
+ const ctx=nodeContext();
+ pairs.forEach(([server,port],i)=>{const n=nodeName(server,port,i);names.push(n);makeNode(a,n,server,port,o,i,ctx)});
  if(o.chain){
   a.push(`  - name: "⛓ 链式出口"`,`    type: ${o.chain.type}`,`    server: ${q(o.chain.host)}`,`    port: ${o.chain.port}`);
   if(o.chain.user)a.push(`    username: ${q(o.chain.user)}`);
@@ -1104,10 +1155,12 @@ function buildShadowrocket(){
  // Shadowrocket 2.2.90+ supports MASQUE and has improved Clash parsing.
  // Use a compact Clash-compatible YAML to avoid relying on undocumented native line syntax.
  const o=opts(),pairs=connectionPairs(),names=[];
+ lastNodeCount=pairs.length;
  const a=[`# ${o.profile} - Shadowrocket 2.2.90+ MASQUE (Clash-compatible YAML)`,
  "mixed-port: 7890","mode: rule","ipv6: true","","proxies:"];
  currentPairServers=pairs.map(p=>String(p[0]));
- pairs.forEach(([server,port],i)=>{const n=nodeName(server,port,i);names.push(n);makeNode(a,n,server,port,o,i)});
+ const ctx=nodeContext();
+ pairs.forEach(([server,port],i)=>{const n=nodeName(server,port,i);names.push(n);makeNode(a,n,server,port,o,i,ctx)});
  a.push("","proxy-groups:",'  - name: "PROXY"',"    type: select","    proxies:");
  names.forEach(n=>a.push(`      - ${q(n)}`));a.push("      - DIRECT","","rules:","  - GEOIP,CN,DIRECT","  - MATCH,PROXY","");
  return a.join("\n");
@@ -1205,8 +1258,9 @@ function setFormat(fmt){
   $("outputTitle").textContent="原生 Usque config.json";$("outputDesc").textContent="所有转换的源文件，建议优先备份。";$("mainOutput").value=sourceText;
  }
  if(fmt==="clash"){
-  $("outputTitle").textContent="Clash / Mihomo 完整智能分流";$("outputDesc").textContent=`${connectionPairs().length} 个 MASQUE 节点；ChatGPT/OpenAI 当前出口：${$("chatgptRouteMode").selectedOptions[0].textContent}。`;
-  $("mainOutput").value=buildClash();setNotice(
+  $("mainOutput").value=buildClash();
+  $("outputTitle").textContent="Clash / Mihomo 完整智能分流";$("outputDesc").textContent=`${lastNodeCount} 个 MASQUE 节点；ChatGPT/OpenAI 当前出口：${$("chatgptRouteMode").selectedOptions[0].textContent}。`;
+  setNotice(
    $("chatgptRouteMode").value==="DIRECT"
    ? "<b>AI 简单模式：</b>ChatGPT/OpenAI 已单独走 DIRECT；YouTube/Netflix/Google 等仍按原 WARP 分流。无需运行 Python/BAT 出口检测器。"
    : "<b>AI 出口模式：</b>ChatGPT/OpenAI 当前使用所选 WARP/AI 策略。若仍出现 Unable to load site，可切回 DIRECT，或使用高级出口检测器筛选可用 WARP 出口。",
@@ -1385,7 +1439,8 @@ $("applySettings").addEventListener("click",()=>{
  if(!source){setStatus("请先注册或导入 config.json","error");setSettingsState("error","应用失败：尚未加载原生 config.json");toast("请先注册 Usque 或导入已有 config.json。","error","无法应用设置");return}
  try{
   const target=currentFormat==="native"?"clash":currentFormat;setFormat(target);
-  const n=connectionPairs().length,targetCount=targetNodeCount();settingsDirty=false;
+  const n=(target==="clash"||target==="shadowrocket")?lastNodeCount:connectionPairs().length;
+  const targetCount=targetNodeCount();settingsDirty=false;
   const landing=$("freeEgressEnabled").checked?` · 免费落地 ${selectedFreeLabels().join("/")||"未选地区"}`:" · WARP-only";
   setSettingsState("clean",`✅ 设置已成功应用 · ${n} 个 WARP 节点${landing}`);
   if(n<targetCount){
@@ -1404,7 +1459,7 @@ $("showNative").addEventListener("click",()=>source&&setFormat("native"));
 $("copyNative").addEventListener("click",()=>sourceText&&copyText(sourceText,$("copyNative")));
 $("downloadNative2").addEventListener("click",()=>sourceText&&download("usque-config.json",sourceText,"application/json"));
 
-async function filePicked(f){if(!f)return;try{loadSource(await f.text(),f.name)}catch(e){setStatus("读取失败："+e.message,"error");toast("配置文件读取失败："+e.message,"error","导入失败")}}
+async function filePicked(f){if(!f)return;if(f.size>1048576){setStatus("读取失败：文件过大，config.json 不应超过 1MB","error");toast("配置文件过大，已拒绝读取。","error","导入失败");return}try{loadSource(await f.text(),f.name)}catch(e){setStatus("读取失败："+e.message,"error");toast("配置文件读取失败："+e.message,"error","导入失败")}}
 $("masqueFile").addEventListener("change",e=>filePicked(e.target.files?.[0]));
 $("masqueFileTop").addEventListener("change",e=>filePicked(e.target.files?.[0]));
 const drop=$("configDrop");
@@ -1413,11 +1468,11 @@ const drop=$("configDrop");
 drop.addEventListener("drop",e=>filePicked(e.dataTransfer.files?.[0]));
 
 $("fmtNative").addEventListener("click",()=>{setFormat("native");toast("已切换到原生 Usque config.json。","success","格式已生成")});
-$("fmtClash").addEventListener("click",()=>{try{setFormat("clash");toast(`Clash / Mihomo 配置已生成，共 ${connectionPairs().length} 个节点。`,"success","格式已生成")}catch(e){toast(e.message,"error","生成失败")}});
-$("fmtShadowrocket").addEventListener("click",()=>{try{setFormat("shadowrocket");toast(`Shadowrocket 配置已生成，共 ${connectionPairs().length} 个节点。`,"success","格式已生成")}catch(e){toast(e.message,"error","生成失败")}});
+$("fmtClash").addEventListener("click",()=>{try{setFormat("clash");toast(`Clash / Mihomo 配置已生成，共 ${lastNodeCount} 个节点。`,"success","格式已生成")}catch(e){toast(e.message,"error","生成失败")}});
+$("fmtShadowrocket").addEventListener("click",()=>{try{setFormat("shadowrocket");toast(`Shadowrocket 配置已生成，共 ${lastNodeCount} 个节点。`,"success","格式已生成")}catch(e){toast(e.message,"error","生成失败")}});
 $("fmtSingbox").addEventListener("click",()=>{try{setFormat("singbox");toast("sing-box 兼容配置已生成。","success","格式已生成")}catch(e){toast(e.message,"error","生成失败")}});
 $("fmtVless").addEventListener("click",()=>{try{setFormat("vless");toast("VLESS 本地桥接配置已生成。","success","格式已生成")}catch(e){toast(e.message,"error","生成失败")}});
-const PANEL_VERSION="6.30";
+const PANEL_VERSION="6.31";
 function versionNewer(a,b){
  const pa=String(a).replace(/^v/i,"").split(".").map(n=>parseInt(n,10)||0);
  const pb=String(b).replace(/^v/i,"").split(".").map(n=>parseInt(n,10)||0);
@@ -1426,7 +1481,7 @@ function versionNewer(a,b){
 }
 async function checkPanelUpdate(){
  try{
-  const res=await fetch("https://api.github.com/repos/KJGX66F/usque-custom-pro/releases/latest",{headers:{Accept:"application/vnd.github+json"}});
+  const res=await fetch("https://api.github.com/repos/KJGX66F/usque-custom-pro/releases/latest",{headers:{Accept:"application/vnd.github+json"},signal:AbortSignal.timeout(8000)});
   if(!res.ok)return;
   const d=await res.json();
   const tag=String(d.tag_name||"");
@@ -1435,7 +1490,7 @@ async function checkPanelUpdate(){
   if(dismissed===tag)return;
   const banner=$("updateBanner");if(!banner)return;
   $("updateBannerText").textContent=`🎉 面板有新版本 ${tag}（你正在用 v${PANEL_VERSION}），建议更新：`;
-  $("updateBannerLink").href=d.html_url||"https://github.com/KJGX66F/usque-custom-pro/releases";
+  $("updateBannerLink").href=/^https:\/\/github\.com\//.test(String(d.html_url||""))?d.html_url:"https://github.com/KJGX66F/usque-custom-pro/releases";
   banner.dataset.tag=tag;
   banner.classList.remove("hidden");
  }catch{}
@@ -1510,7 +1565,7 @@ $("exportDiagnostics")?.addEventListener("click",()=>{
 async function subApiGet(path,retry=true){
  const headers={};const ownerKey=loadSubOwnerKey();
  if(ownerKey)headers["X-Sub-Owner"]=encodeSubOwnerKey(ownerKey);
- const res=await fetch(path,{method:"GET",headers});
+ const res=await fetch(path,{method:"GET",headers,signal:AbortSignal.timeout(15000)});
  const data=await res.json().catch(()=>({}));
  if(res.status===403&&data.code==="owner_required"){
   if(retry){
@@ -1542,7 +1597,7 @@ $("permRestoreBtn")?.addEventListener("click",async()=>{
  if(!m){restoreMsg("没识别出令牌：请粘贴完整的常驻订阅链接（…/sub/ 后面是 48 位令牌）。",true);return;}
  const token=m[0];
  try{
-  const res=await fetch(permSubUrl(token),{method:"GET"});
+  const res=await fetch(permSubUrl(token),{method:"GET",signal:AbortSignal.timeout(15000)});
   if(res.status===404){restoreMsg("这条链接在服务器上不存在，或已过期 / 已被吊销。",true);return;}
   if(!res.ok){restoreMsg(`校验失败（HTTP ${res.status}）。`,true);return;}
   if(res.headers.get("profile-update-interval")!=="24"){restoreMsg("这条链接不是常驻订阅（可能是 24 小时 / 7 天链接），不能恢复管理。",true);return;}
@@ -1589,7 +1644,7 @@ $("subListBtn")?.addEventListener("click",refreshSubList);
 
 const ACCOUNTS_KEY="usque.accounts.v1";
 function loadAccounts(){try{const v=JSON.parse(localStorage.getItem(ACCOUNTS_KEY)||"[]");return Array.isArray(v)?v:[];}catch{return[];}}
-function saveAccounts(list){try{localStorage.setItem(ACCOUNTS_KEY,JSON.stringify(list));}catch{}}
+function saveAccounts(list){try{localStorage.setItem(ACCOUNTS_KEY,JSON.stringify(list));return true;}catch{return false;}}
 function accountLabel(a){const d=a.savedAt?new Date(a.savedAt).toLocaleString():"";return `${String(a.id||"账户").slice(0,10)}… · ${d}`;}
 function renderAccounts(){
  const sel=$("accountSelect");if(!sel)return;
@@ -1605,8 +1660,8 @@ $("accountSave")?.addEventListener("click",()=>{
  const list=loadAccounts().filter(a=>a.id!==source.id);
  list.unshift({id:source.id||"",savedAt:new Date().toISOString(),text:sourceText});
  const kept=list.slice(0,20);
- saveAccounts(kept);renderAccounts();
- accountMsg(`已存入账户库（共 ${kept.length} 个）。`);
+ const saved=saveAccounts(kept);renderAccounts();
+ accountMsg(saved?`已存入账户库（共 ${kept.length} 个）。`:"保存失败：浏览器本地存储已满或不可用，请先下载 config.json 备份。",!saved);
 });
 $("accountSwitch")?.addEventListener("click",()=>{
  const list=loadAccounts();const a=list[Number($("accountSelect")?.value)];
@@ -1623,7 +1678,8 @@ function parseChainProxy(){
  if(!$("chainEnabled")?.checked)return null;
  const host=($("chainHost")?.value||"").trim();
  const port=Number($("chainPort")?.value)||0;
- if(!host||!port)return null;
+ if(!host||!/^[A-Za-z0-9._:\[\]-]+$/.test(host))throw new Error("链式出口：二级代理主机无效");
+ if(!Number.isInteger(port)||port<1||port>65535)throw new Error("链式出口：二级代理端口无效（1-65535）");
  return {type:$("chainType")?.value==="socks5"?"socks5":"http",host,port,user:($("chainUser")?.value||"").trim(),pass:$("chainPass")?.value||""};
 }
 function poolAgeText(updatedAt){
@@ -1640,6 +1696,22 @@ const ENDPOINT_SUB_URLS={
  ipv4:"https://cdn.jsdelivr.net/gh/KJGX66F/usque-custom-pro@main/endpoints-warp-ipv4.txt",
  ipv6:"https://cdn.jsdelivr.net/gh/KJGX66F/usque-custom-pro@main/endpoints-warp-ipv6.txt"
 };
+const HOST_RE=/^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*$/;
+function validEndpointHost(v){
+ const s=String(v||"").trim();
+ if(s.includes(":"))return /^[0-9a-fA-F:]+$/.test(s)&&s.includes("::");
+ return HOST_RE.test(s)&&s.length<=253;
+}
+function validPairs(list){
+ if(!Array.isArray(list))return null;
+ const out=[];
+ for(const pair of list.slice(0,200)){
+   if(!Array.isArray(pair)||pair.length<2)continue;
+   const host=String(pair[0]||"").trim(),port=Number(pair[1]);
+   if(validEndpointHost(host)&&Number.isInteger(port)&&port>=1&&port<=65535)out.push([host,port]);
+ }
+ return out.length?out:null;
+}
 async function loadRemotePool(){
  const poolUrls=[
   "https://raw.githubusercontent.com/KJGX66F/usque-custom-pro/main/endpoints.json",
@@ -1647,13 +1719,25 @@ async function loadRemotePool(){
  ];
  for(const base of poolUrls){
   try{
-   const res=await fetch(`${base}?t=${Date.now()}`,{cache:"no-store"});
+   const res=await fetch(`${base}?t=${Date.now()}`,{cache:"no-store",signal:AbortSignal.timeout(8000)});
    if(!res.ok)continue;
    const data=await res.json();
-   if(data&&data.endpoints)for(const k of Object.keys(ENDPOINTS))if(typeof data.endpoints[k]==="string"&&data.endpoints[k])ENDPOINTS[k]=data.endpoints[k];
-   if(data&&Array.isArray(data.curatedPairs)&&data.curatedPairs.length)remoteCuratedPairs=data.curatedPairs;
-   if(data&&Array.isArray(data.testPairs))remoteTestPairs=data.testPairs;
-   if(data&&Array.isArray(data.h2Prefixes)&&data.h2Prefixes.length)remoteH2Prefixes=data.h2Prefixes.map(String);
+   if(!data||typeof data!=="object")continue;
+   // The pool is remote data: only accept well-formed hosts/ports/prefixes
+   // before any of it reaches a generated config.
+   if(data.endpoints&&typeof data.endpoints==="object"){
+     for(const k of Object.keys(ENDPOINTS)){
+       if(validEndpointHost(data.endpoints[k]))ENDPOINTS[k]=String(data.endpoints[k]).trim();
+     }
+   }
+   remoteCuratedPairs=validPairs(data.curatedPairs);
+   remoteTestPairs=validPairs(data.testPairs)||[];
+   if(Array.isArray(data.h2Prefixes)){
+     const prefixes=data.h2Prefixes.map(String)
+       .filter(x=>/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(x)&&x.split(".").every(o=>Number(o)<=255))
+       .slice(0,8);
+     if(prefixes.length)remoteH2Prefixes=prefixes;
+   }
    setPoolStatus(true,data&&data.updatedAt);
    updateEstimate();
    return;
@@ -1723,7 +1807,7 @@ async function subApi(path,body,retry=true){
  const headers={"Content-Type":"application/json"};
  const ownerKey=loadSubOwnerKey();
  if(ownerKey)headers["X-Sub-Owner"]=encodeSubOwnerKey(ownerKey);
- const res=await fetch(path,{method:"POST",headers,body:JSON.stringify(body)});
+ const res=await fetch(path,{method:"POST",headers,body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
  const data=await res.json().catch(()=>({}));
  if(res.status===403&&data.code==="owner_required"){
   if(retry){
@@ -1828,7 +1912,7 @@ $("copyEndpointSub4")?.addEventListener("click",()=>copyText(ENDPOINT_SUB_URLS.i
 $("copyEndpointSub6")?.addEventListener("click",()=>copyText(ENDPOINT_SUB_URLS.ipv6,$("copyEndpointSub6")));
 
 $("downloadEgressScanner").addEventListener("click",()=>{
-  window.location.href="./warp-egress-selector.py?v=65";
+  window.location.href="./warp-egress-selector.py?v=631";
   toast("出口检测脚本下载已触发。","success","下载已触发");
 });
 $("downloadEgressBat").addEventListener("click",()=>{

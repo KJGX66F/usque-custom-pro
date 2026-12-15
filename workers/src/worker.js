@@ -1,6 +1,8 @@
 /**
- * Usque MASQUE Pro v6.7 - Cloudflare Workers edition
+ * Usque MASQUE Pro - Cloudflare Workers edition
  *
+ * GENERATED from pages/_worker.js by scripts/sync-frontend.mjs.
+ * Edit pages/_worker.js, not this file.
  * Static frontend: Workers Static Assets (./public)
  * API routes: /api/health, /api/warp/register, /api/warp/enroll, /api/sub, /sub/:token
  *
@@ -46,33 +48,62 @@ function allowedSameOrigin(request) {
   return true;
 }
 
-async function readSmallJson(request) {
+const textEncoder = new TextEncoder();
+
+async function readJsonBody(request, maxBytes) {
   const type = request.headers.get("Content-Type") || "";
   if (!type.toLowerCase().includes("application/json")) {
     throw new Error("Content-Type 必须为 application/json");
   }
+  // Reject oversized bodies before buffering them when the client declares
+  // a length; the byte check below still covers chunked requests.
+  const declared = Number(request.headers.get("Content-Length") || 0);
+  if (declared > maxBytes) throw new Error("请求体过大");
 
   const text = await request.text();
-  if (text.length > 16384) throw new Error("请求体过大");
+  if (textEncoder.encode(text).length > maxBytes) throw new Error("请求体过大");
 
   try {
-    return JSON.parse(text || "{}");
-  } catch {
+    const body = JSON.parse(text || "{}");
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      throw new Error("JSON 格式无效");
+    }
+    return body;
+  } catch (e) {
+    if (e.message === "JSON 格式无效") throw e;
     throw new Error("JSON 格式无效");
   }
+}
+
+async function readSmallJson(request) {
+  return readJsonBody(request, 16384);
 }
 
 function validB64(s, max = 4096) {
   return typeof s === "string" &&
     s.length > 0 &&
     s.length <= max &&
+    s.length % 4 === 0 &&
     /^[A-Za-z0-9+/]+={0,2}$/.test(s);
+}
+
+function parseRetryAfter(header) {
+  if (!header) return 0;
+  const seconds = Number.parseInt(header, 10);
+  if (Number.isFinite(seconds) && String(seconds) === header.trim()) {
+    return Math.max(0, seconds);
+  }
+  // Retry-After may also be an HTTP date.
+  const when = Date.parse(header);
+  return Number.isFinite(when)
+    ? Math.max(0, Math.ceil((when - Date.now()) / 1000))
+    : 0;
 }
 
 async function upstreamJson(url, init) {
   let res;
   try {
-    res = await fetch(url, init);
+    res = await fetch(url, { ...init, signal: AbortSignal.timeout(20000) });
   } catch (e) {
     return json({
       message: "无法连接 Cloudflare WARP 上游 API",
@@ -82,16 +113,14 @@ async function upstreamJson(url, init) {
 
   const body = await res.text();
   const retryAfterHeader = res.headers.get("Retry-After");
-  const retryAfter = Math.max(
-    0,
-    Number.parseInt(retryAfterHeader || "0", 10) || 0
-  );
+  const retryAfter = parseRetryAfter(retryAfterHeader);
 
-  // Cloudflare's 1015 page may be HTML/plain text rather than JSON.
+  // Cloudflare's 1015 page may be HTML/plain text rather than JSON. Only
+  // treat it as rate limiting on an error status: a successful response
+  // that merely contains "1015" or "rate limit" somewhere is not a 429.
   const is1015 =
     res.status === 429 ||
-    /\b1015\b/i.test(body) ||
-    /rate\s*limit/i.test(body);
+    (res.status >= 400 && /\b1015\b/.test(body));
 
   if (is1015) {
     const wait = retryAfter || 30;
@@ -117,7 +146,7 @@ async function upstreamJson(url, init) {
     headers
   });
 }
-async function relayRegister(request) {
+async function relayRegister(request, env) {
   if (!allowedSameOrigin(request)) {
     return json({ message: "跨站请求已拒绝" }, 403);
   }
@@ -141,9 +170,13 @@ async function relayRegister(request) {
     return json({ message: "serial_number 无效" }, 400);
   }
 
-  if (typeof b.tos !== "string" || b.tos.length < 20 || b.tos.length > 64) {
+  if (typeof b.tos !== "string" || b.tos.length < 20 || b.tos.length > 64 ||
+      !Number.isFinite(Date.parse(b.tos))) {
     return json({ message: "tos 时间无效" }, 400);
   }
+
+  const limited = await rateLimit(request, env, "rlreg", 60);
+  if (limited) return limited;
 
   const payload = {
     key: b.key,
@@ -166,7 +199,7 @@ async function relayRegister(request) {
   });
 }
 
-async function relayEnroll(request) {
+async function relayEnroll(request, env) {
   if (!allowedSameOrigin(request)) {
     return json({ message: "跨站请求已拒绝" }, 403);
   }
@@ -185,7 +218,8 @@ async function relayEnroll(request) {
   const id = String(b.id || "");
   const token = String(b.token || "");
   const publicKey = String(b.public_key || "");
-  const name = String(b.name || "Web-Usque").slice(0, 64);
+  const name = String(b.name || "Web-Usque")
+    .replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 64) || "Web-Usque";
 
   if (!/^[A-Za-z0-9._:-]{4,256}$/.test(id)) {
     return json({ message: "device id 无效" }, 400);
@@ -198,6 +232,9 @@ async function relayEnroll(request) {
   if (!validB64(publicKey, 4096)) {
     return json({ message: "P-256 public_key 无效" }, 400);
   }
+
+  const limited = await rateLimit(request, env, "rlreg", 60);
+  if (limited) return limited;
 
   const payload = {
     key: publicKey,
@@ -246,23 +283,23 @@ function subToken() {
 }
 
 async function createSubscription(request, env) {
-  if (!env?.SUB_KV) {
-    return json({ message: "订阅托管未启用：请先在 Cloudflare 给本项目绑定 KV 命名空间，变量名必须为 SUB_KV（步骤见 README「扫码获取订阅」）。" }, 503);
-  }
+  const missing = subKvMissing(env); if (missing) return missing;
   if (!allowedSameOrigin(request)) return json({ message: "Origin 不被允许" }, 403);
-  const limited = await subRateLimit(request, env); if (limited) return limited;
-  const type = request.headers.get("Content-Type") || "";
-  if (!type.toLowerCase().includes("application/json")) return json({ message: "Content-Type 必须为 application/json" }, 400);
-  const text = await request.text();
-  if (text.length > 262144) return json({ message: "配置内容过大" }, 413);
-  let body;
-  try { body = JSON.parse(text || "{}"); } catch { return json({ message: "JSON 格式无效" }, 400); }
-  const meta = SUB_FORMATS[body.format];
+  const parsed = await readSubJson(request); if (parsed.error) return parsed.error;
+  const body = parsed.body;
+  // Object.hasOwn, not `in`/bare indexing: "constructor"/"toString" would
+  // otherwise pass as a tier/format via the prototype chain, and a bogus
+  // tier used to produce a never-expiring record without the owner key.
+  const meta = Object.hasOwn(SUB_FORMATS, body.format) ? SUB_FORMATS[body.format] : null;
   const content = typeof body.content === "string" ? body.content : "";
-  if (!meta || !content || content.length > 200000) return json({ message: "format 或 content 无效" }, 400);
+  if (!meta || !content || textEncoder.encode(content).length > 200000) {
+    return json({ message: "format 或 content 无效" }, 400);
+  }
   const tier = body.tier === undefined ? "24h" : body.tier;
-  if (!(tier in SUB_TIERS)) return json({ message: "tier 无效（可选 24h / 7d / perm）" }, 400);
+  if (!Object.hasOwn(SUB_TIERS, tier)) return json({ message: "tier 无效（可选 24h / 7d / perm）" }, 400);
   if (tier === "perm" && !ownerKeyOk(request, env)) return ownerRequired();
+  const limited = await rateLimit(request, env, "rl", SUB_WRITE_LIMIT_PER_HOUR);
+  if (limited) return limited;
   const ttl = SUB_TIERS[tier];
   const token = subToken();
   const putOptions = { metadata: { type: meta.type, filename: meta.filename, tier } };
@@ -279,21 +316,30 @@ function subKvMissing(env) {
 }
 
 // Public-deployment protection: when the deployer sets SUB_OWNER_KEY,
-// creating or rotating a PERMANENT subscription additionally requires the
-// X-Sub-Owner header to match it (short-lived tiers stay open to visitors,
-// so their records expire on their own instead of piling up in KV).
+// creating, updating, rotating or revoking a PERMANENT subscription
+// additionally requires the X-Sub-Owner header to match it, so a leaked
+// subscription link (a read credential) cannot be used to overwrite or
+// delete the config it points at. Short-lived tiers stay open to visitors,
+// so their records expire on their own instead of piling up in KV.
 // Unset = protection off (self-hosted default, unchanged behavior).
+function timingSafeEqual(a, b) {
+  const ba = textEncoder.encode(String(a)), bb = textEncoder.encode(String(b));
+  let diff = ba.length ^ bb.length;
+  const len = Math.max(ba.length, bb.length);
+  for (let i = 0; i < len; i++) diff |= (ba[i] || 0) ^ (bb[i] || 0);
+  return diff === 0;
+}
 function ownerKeyOk(request, env) {
   const key = env?.SUB_OWNER_KEY;
   if (!key) return true;
   const sent = request.headers.get("X-Sub-Owner") || "";
-  if (sent === key) return true;
+  if (timingSafeEqual(sent, key)) return true;
   // Keys with non-Latin-1 characters (e.g. Chinese) cannot travel raw in an
   // HTTP header; the panel sends them as "b64:<base64 of UTF-8 bytes>".
   if (sent.startsWith("b64:")) {
     try {
       const bytes = Uint8Array.from(atob(sent.slice(4)), c => c.charCodeAt(0));
-      if (new TextDecoder().decode(bytes) === key) return true;
+      if (timingSafeEqual(new TextDecoder().decode(bytes), key)) return true;
     } catch { /* malformed base64: fall through to false */ }
   }
   return false;
@@ -303,28 +349,37 @@ function ownerRequired() {
   return json({ message: "常驻订阅仅部署者可用：需要部署者口令（部署者在 Cloudflare 设置的 SUB_OWNER_KEY）。", code: "owner_required" }, 403);
 }
 
-// Simple per-IP hourly cap on subscription writes (create/update/rotate).
-// Best-effort (KV is eventually consistent); for stricter protection add a
-// Cloudflare Rate Limiting rule on /api/sub* — see README.
+// Simple per-IP hourly cap. Best-effort (KV is eventually consistent and
+// the read-modify-write can race); for stricter protection add a
+// Cloudflare Rate Limiting rule on /api/* — see README. Without a KV
+// binding there is nowhere to count, so this is a no-op and the upstream
+// WARP rate limit remains the only brake on registration.
 const SUB_WRITE_LIMIT_PER_HOUR = 60;
 
-async function subRateLimit(request, env) {
-  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-  const bucket = `rl:${ip}:${Math.floor(Date.now() / 3600000)}`;
-  const current = parseInt((await env.SUB_KV.get(bucket)) || "0", 10) || 0;
-  if (current >= SUB_WRITE_LIMIT_PER_HOUR) {
-    return json({ message: "操作太频繁：这个 IP 一小时内的订阅写入次数已达上限，请稍后再试。" }, 429);
+async function rateLimit(request, env, prefix, limitPerHour) {
+  if (!env?.SUB_KV) return null;
+  try {
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    const bucket = `${prefix}:${ip}:${Math.floor(Date.now() / 3600000)}`;
+    const current = parseInt((await env.SUB_KV.get(bucket)) || "0", 10) || 0;
+    if (current >= limitPerHour) {
+      return json({ message: "操作太频繁：这个 IP 一小时内的请求次数已达上限，请稍后再试。" }, 429,
+        { "Retry-After": String(3600 - Math.floor(Date.now() / 1000) % 3600) });
+    }
+    await env.SUB_KV.put(bucket, String(current + 1), { expirationTtl: 3700 });
+  } catch {
+    // Best-effort only: a KV hiccup must not break registration/subscriptions.
   }
-  await env.SUB_KV.put(bucket, String(current + 1), { expirationTtl: 3700 });
   return null;
 }
 
 async function readSubJson(request) {
-  const type = request.headers.get("Content-Type") || "";
-  if (!type.toLowerCase().includes("application/json")) return { error: json({ message: "Content-Type 必须为 application/json" }, 400) };
-  const text = await request.text();
-  if (text.length > 262144) return { error: json({ message: "请求内容过大" }, 413) };
-  try { return { body: JSON.parse(text || "{}") }; } catch { return { error: json({ message: "JSON 格式无效" }, 400) }; }
+  try {
+    return { body: await readJsonBody(request, 262144) };
+  } catch (e) {
+    const status = e.message === "请求体过大" ? 413 : 400;
+    return { error: json({ message: e.message }, status) };
+  }
 }
 
 async function loadPermSubscription(env, token) {
@@ -338,12 +393,17 @@ async function loadPermSubscription(env, token) {
 async function updateSubscription(request, env) {
   const missing = subKvMissing(env); if (missing) return missing;
   if (!allowedSameOrigin(request)) return json({ message: "Origin 不被允许" }, 403);
-  const limited = await subRateLimit(request, env); if (limited) return limited;
+  if (!ownerKeyOk(request, env)) return ownerRequired();
   const parsed = await readSubJson(request); if (parsed.error) return parsed.error;
   const loaded = await loadPermSubscription(env, parsed.body.token); if (loaded.error) return loaded.error;
-  const meta = SUB_FORMATS[parsed.body.format];
+  const meta = Object.hasOwn(SUB_FORMATS, parsed.body.format)
+    ? SUB_FORMATS[parsed.body.format] : null;
   const content = typeof parsed.body.content === "string" ? parsed.body.content : "";
-  if (!meta || !content || content.length > 200000) return json({ message: "format 或 content 无效" }, 400);
+  if (!meta || !content || textEncoder.encode(content).length > 200000) {
+    return json({ message: "format 或 content 无效" }, 400);
+  }
+  const limited = await rateLimit(request, env, "rl", SUB_WRITE_LIMIT_PER_HOUR);
+  if (limited) return limited;
   await env.SUB_KV.put(`sub:${parsed.body.token}`, content, {
     metadata: { type: meta.type, filename: meta.filename, tier: "perm" }
   });
@@ -354,9 +414,10 @@ async function rotateSubscription(request, env) {
   const missing = subKvMissing(env); if (missing) return missing;
   if (!allowedSameOrigin(request)) return json({ message: "Origin 不被允许" }, 403);
   if (!ownerKeyOk(request, env)) return ownerRequired();
-  const limited = await subRateLimit(request, env); if (limited) return limited;
   const parsed = await readSubJson(request); if (parsed.error) return parsed.error;
   const loaded = await loadPermSubscription(env, parsed.body.token); if (loaded.error) return loaded.error;
+  const limited = await rateLimit(request, env, "rl", SUB_WRITE_LIMIT_PER_HOUR);
+  if (limited) return limited;
   const token = subToken();
   await env.SUB_KV.put(`sub:${token}`, loaded.got.value, { metadata: loaded.got.metadata });
   await env.SUB_KV.delete(`sub:${parsed.body.token}`);
@@ -367,9 +428,12 @@ async function rotateSubscription(request, env) {
 async function revokeSubscription(request, env) {
   const missing = subKvMissing(env); if (missing) return missing;
   if (!allowedSameOrigin(request)) return json({ message: "Origin 不被允许" }, 403);
+  if (!ownerKeyOk(request, env)) return ownerRequired();
   const parsed = await readSubJson(request); if (parsed.error) return parsed.error;
   const token = parsed.body.token;
   if (!/^[a-f0-9]{48}$/.test(token || "")) return json({ message: "token 无效" }, 400);
+  const limited = await rateLimit(request, env, "rl", SUB_WRITE_LIMIT_PER_HOUR);
+  if (limited) return limited;
   await env.SUB_KV.delete(`sub:${token}`);
   return json({ ok: true });
 }
@@ -405,23 +469,30 @@ async function serveSubscription(request, env, token) {
   const got = await env.SUB_KV.getWithMetadata(`sub:${token}`);
   if (!got || !got.value) return new Response("Subscription not found or expired.", { status: 404 });
   const meta = got.metadata || {};
+  // Metadata is written by this worker, but never reflect it into headers
+  // unchecked: only the known format types/filenames are served as-is.
+  const known = Object.values(SUB_FORMATS)
+    .find((f) => f.type === meta.type && f.filename === meta.filename);
   const headers = {
-    "Content-Type": meta.type || "text/plain; charset=UTF-8",
-    "Content-Disposition": `inline; filename="${meta.filename || "subscription.txt"}"`,
+    "Content-Type": known ? known.type : "text/plain; charset=UTF-8",
+    "Content-Disposition": `inline; filename="${known ? known.filename : "subscription.txt"}"`,
     "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff"
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer"
   };
   if (meta.tier === "perm") headers["profile-update-interval"] = "24";
   return new Response(got.value, { status: 200, headers });
 }
 
-export default {
-  async fetch(request, env) {
+async function handleRequest(request, env) {
     const url = new URL(request.url);
 
     // Quick deployment test:
     // https://YOUR-PROJECT.pages.dev/api/health
     if (url.pathname === "/api/health") {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return json({ message: "Method Not Allowed" }, 405, { "Allow": "GET, HEAD" });
+      }
       return json({
         ok: true,
         service: "usque-register-relay",
@@ -433,14 +504,14 @@ export default {
       if (request.method !== "POST") {
         return json({ message: "Method Not Allowed" }, 405, { "Allow": "POST" });
       }
-      return relayRegister(request);
+      return relayRegister(request, env);
     }
 
     if (url.pathname === "/api/warp/enroll") {
       if (request.method !== "POST") {
         return json({ message: "Method Not Allowed" }, 405, { "Allow": "POST" });
       }
-      return relayEnroll(request);
+      return relayEnroll(request, env);
     }
 
     if (url.pathname === "/api/sub") {
@@ -467,8 +538,8 @@ export default {
     }
 
     if (url.pathname.startsWith("/sub/")) {
-      if (request.method !== "GET") {
-        return json({ message: "Method Not Allowed" }, 405, { "Allow": "GET" });
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return json({ message: "Method Not Allowed" }, 405, { "Allow": "GET, HEAD" });
       }
       return serveSubscription(request, env, url.pathname.slice(5));
     }
@@ -481,5 +552,15 @@ export default {
     }
 
     return json({ message: "Not Found" }, 404);
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      return await handleRequest(request, env);
+    } catch (e) {
+      console.error("unhandled worker error", e);
+      return json({ message: "服务器内部错误，请稍后再试。" }, 500);
+    }
   }
 };

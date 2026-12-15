@@ -1,4 +1,4 @@
-# Usque MASQUE Pro v6.29 — Cloudflare Workers 版
+# Usque MASQUE Pro — Cloudflare Workers 版
 
 ## 目录
 
@@ -19,6 +19,10 @@ workers/
    └─ _headers
 ```
 
+> `public/` 与 `src/worker.js` 是从 `pages/` 生成的拷贝，不要直接改：
+> 改 `pages/` 后运行 `node scripts/sync-frontend.mjs`（仓库根目录）同步，
+> CI 会用 `--check` 拦截两份不一致的提交。
+
 ## 为什么这样改
 
 Cloudflare 当前推荐使用 **Workers Static Assets** 来部署带前端静态文件的 Worker 应用。
@@ -34,7 +38,7 @@ Cloudflare 当前推荐使用 **Workers Static Assets** 来部署带前端静态
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/sub/*"]
   }
 }
 ```

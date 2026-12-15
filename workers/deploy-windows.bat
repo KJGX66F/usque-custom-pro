@@ -1,8 +1,8 @@
 @echo off
 chcp 65001 >nul
-title Usque MASQUE Pro v6.7 - Workers Deploy
+title Usque MASQUE Pro - Workers Deploy
 echo ==========================================
-echo  Usque MASQUE Pro v6.7 - Workers 部署
+echo  Usque MASQUE Pro - Workers 部署
 echo ==========================================
 echo.
 

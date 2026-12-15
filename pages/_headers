@@ -1,20 +1,28 @@
 /*
-  Cache-Control: no-store, no-cache, must-revalidate, max-age=0
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
   X-Frame-Options: DENY
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
-
+  Cross-Origin-Opener-Policy: same-origin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com https://cdn.jsdelivr.net https://api.github.com; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
 
 /index.html
-  Cache-Control: no-store, no-cache, must-revalidate
+  Cache-Control: no-cache, must-revalidate
+
+/
+  Cache-Control: no-cache, must-revalidate
 
 /app.js
-  Cache-Control: no-store, no-cache, must-revalidate
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
 /usque-register.js
-  Cache-Control: no-store, no-cache, must-revalidate
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/qrcode.js
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 
 /style.css
-  Cache-Control: no-store, no-cache, must-revalidate
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+
+/warp-egress-selector.py
+  Cache-Control: no-cache, must-revalidate

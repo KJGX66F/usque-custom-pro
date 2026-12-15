@@ -6,32 +6,33 @@
   <meta name="color-scheme" content="dark">
   <meta name="description" content="Usque MASQUE 小白友好转换工具：网页一键注册并保存原生 config.json，再生成 Clash/Mihomo 智能分流；可选 US/JP/SG 等公开免费落地节点，并通过 WARP/MASQUE 中转连接。">
   <title>Usque MASQUE · 免费落地节点池</title>
-  <link rel="stylesheet" href="./style.css?v=621">
+  <link rel="stylesheet" href="./style.css?v=631">
 </head>
 <body>
 <main class="wrap pro-wrap">
   <header class="hero pro-hero">
-    <span class="badge">v6.30 · 新增：端点订阅兼容（usque-app 可导入）+ 池子新鲜度显示</span>
+    <span class="badge">v6.31 · 修复 ChatGPT 出口设置未生效、CSP 拦截端点池更新；订阅与出口检测加固</span>
     <h1>Usque MASQUE → Clash 小白版</h1>
-    <a 
+
+    <a
 
       href="https://github.com/KJGX66F/usque-custom-pro"
       target="_blank"
       rel="noopener noreferrer"
       class="github-btn">
 
-     ⭐ GitHub 源码
-
+      ⭐ GitHub 开源项目
 
     </a>
 
-    
+
     <a href="https://youtu.be/eRIjgiVHsbs"
 
       class="github-btn">
       ▶️ 视频教程
 
     </a>
+
     <p>一键注册并保存原生 config.json → 选择免费落地地区 → WARP 中转 → 下载 Clash</p>
     <div class="tip">
       <b>本地优先：</b>原生 <code>config.json</code> 是唯一源文件。注册成功后请保存；之后改端点、端口、SNI、DNS、
@@ -42,7 +43,7 @@
 
   <div id="updateBanner" class="update-banner hidden">
     <span id="updateBannerText"></span>
-    <a id="updateBannerLink" href="#" target="_blank" rel="noopener">查看更新</a>
+    <a id="updateBannerLink" href="#" target="_blank" rel="noopener noreferrer">查看更新</a>
     <button id="updateBannerClose" type="button">✕ 这个版本不再提醒</button>
   </div>
 
@@ -261,11 +262,11 @@
         <div>
           <p><b>内置节点源（共 5 个，全部一起拉取、在同一批自动测速组里竞速，哪个快用哪个）：</b></p>
           <ul class="source-list">
-            <li><b>主源 · Au1rxx/free-vpn-subscriptions</b>（按国家 Clash YAML，每小时更新）<a href="https://github.com/Au1rxx/free-vpn-subscriptions" target="_blank" rel="noopener">项目</a><br><code>cdn.jsdelivr.net/gh/Au1rxx/free-vpn-subscriptions@main/output/by-country/clash-国家代码.yaml</code>（按上方勾选的国家逐个拉取）</li>
-            <li><b>ermaozi</b> <a href="https://github.com/ermaozi/get_subscribe" target="_blank" rel="noopener">项目</a><br><code>cdn.jsdelivr.net/gh/ermaozi/get_subscribe@main/subscribe/v2ray.txt</code></li>
-            <li><b>cbusifabcap</b> <a href="https://github.com/cbusifabcap/daily_free_vpn" target="_blank" rel="noopener">项目</a><br><code>cdn.jsdelivr.net/gh/cbusifabcap/daily_free_vpn@main/Z.txt</code></li>
-            <li><b>LeilaoMi真测</b> <a href="https://github.com/LeilaoMi/AutoMergePublicNodes-Optimized" target="_blank" rel="noopener">项目</a><br><code>cdn.jsdelivr.net/gh/LeilaoMi/AutoMergePublicNodes-Optimized@main/output/global.urls</code></li>
-            <li><b>ALIILAPRO</b> <a href="https://github.com/ALIILAPRO/v2rayNG-Config" target="_blank" rel="noopener">项目</a><br><code>cdn.jsdelivr.net/gh/ALIILAPRO/v2rayNG-Config@main/sub.txt</code></li>
+            <li><b>主源 · Au1rxx/free-vpn-subscriptions</b>（按国家 Clash YAML，每小时更新）<a href="https://github.com/Au1rxx/free-vpn-subscriptions" target="_blank" rel="noopener noreferrer">项目</a><br><code>cdn.jsdelivr.net/gh/Au1rxx/free-vpn-subscriptions@main/output/by-country/clash-国家代码.yaml</code>（按上方勾选的国家逐个拉取）</li>
+            <li><b>ermaozi</b> <a href="https://github.com/ermaozi/get_subscribe" target="_blank" rel="noopener noreferrer">项目</a><br><code>cdn.jsdelivr.net/gh/ermaozi/get_subscribe@main/subscribe/v2ray.txt</code></li>
+            <li><b>cbusifabcap</b> <a href="https://github.com/cbusifabcap/daily_free_vpn" target="_blank" rel="noopener noreferrer">项目</a><br><code>cdn.jsdelivr.net/gh/cbusifabcap/daily_free_vpn@main/Z.txt</code></li>
+            <li><b>LeilaoMi真测</b> <a href="https://github.com/LeilaoMi/AutoMergePublicNodes-Optimized" target="_blank" rel="noopener noreferrer">项目</a><br><code>cdn.jsdelivr.net/gh/LeilaoMi/AutoMergePublicNodes-Optimized@main/output/global.urls</code></li>
+            <li><b>ALIILAPRO</b> <a href="https://github.com/ALIILAPRO/v2rayNG-Config" target="_blank" rel="noopener noreferrer">项目</a><br><code>cdn.jsdelivr.net/gh/ALIILAPRO/v2rayNG-Config@main/sub.txt</code></li>
           </ul>
           <p>后 4 个源受上方「多源合并」开关控制（默认开）；它们不分国家，只进「免费落地自动 / AI / 流媒体」总组，不进国家组。不同源之间可能有个别重复节点，测速会自动选最快的一个，不影响使用。</p>
           <p>默认稳定模式会排除 Hysteria2 / TUIC / WireGuard / HTTP / SOCKS 等，更优先测试 VLESS / VMess / Trojan / Shadowsocks；想要全部协议，把上方「协议筛选」切到「全部协议」。所有源都由你的 Clash 客户端每小时自动重新拉取最新节点，本页面不保存、也不中转任何节点。</p>
@@ -838,7 +839,7 @@
         <div id="subQrBox" class="sub-qr-box"></div>
         <div class="sub-qr-side">
           <p><b id="subQrValidity">订阅链接：</b></p>
-          <p><a id="subQrLink" href="#" target="_blank" rel="noopener"></a></p>
+          <p><a id="subQrLink" href="#" target="_blank" rel="noopener noreferrer"></a></p>
           <p class="sub-qr-warn">⚠️ 链接里包含你的 WARP 私钥，只扫自己的设备，不要外传、不要截图发群。</p>
           <p id="subQrTip" class="sub-qr-tip"></p>
           <div id="subImportRow" class="row tight hidden">
@@ -853,7 +854,7 @@
       <p id="subQrError" class="sub-qr-error hidden"></p>
       <div id="permSubBox" class="perm-sub-box hidden">
         <p><b>🔑 我的常驻订阅</b>（链接不变：换配置点「更新为当前配置」即可，不用重新扫码）</p>
-        <p><a id="permSubLink" href="#" target="_blank" rel="noopener"></a></p>
+        <p><a id="permSubLink" href="#" target="_blank" rel="noopener noreferrer"></a></p>
         <div class="row tight">
           <button id="permSubUpdate" type="button">更新为当前配置</button>
           <button id="permSubRotate" type="button">轮换链接（旧链接立即失效）</button>
@@ -899,8 +900,8 @@
 
 <div id="toastStack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
 
-<script src="./qrcode.js?v=621"></script>
-<script src="./usque-register.js?v=621"></script>
-<script src="./app.js?v=630"></script>
+<script src="./qrcode.js?v=631"></script>
+<script src="./usque-register.js?v=631"></script>
+<script src="./app.js?v=631"></script>
 </body>
 </html>

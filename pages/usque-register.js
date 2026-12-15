@@ -135,12 +135,13 @@ async function apiJson(path, body) {
     },
     body: JSON.stringify(body),
     cache: "no-store",
-    credentials: "same-origin"
+    credentials: "same-origin",
+    signal: AbortSignal.timeout(30000)
   });
 
-  const text = await res.text();
+  const text = (await res.text()).slice(0, 65536);
   let data = null;
-  try { data = text ? JSON.parse(text) : {}; } catch { data = { message: text }; }
+  try { data = text ? JSON.parse(text) : {}; } catch { data = { message: text.slice(0, 300) }; }
 
   if (!res.ok) {
     const msg =
