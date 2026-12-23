@@ -421,3 +421,7 @@ warp-egress-report-*.csv
 - **v6.22**：订阅可选 24 小时 / 7 天 / 常驻三档，常驻可更新内容、轮换吊销。
 - **v6.21**：扫码获取订阅（需一次性绑定 KV）。
 - **v6.18**：免费落地多源合并（Au1rxx + 4 个公共源，可加自定义源）。
+
+## ⭐ Star History
+
+[![Star History Chart](https://api.star-history.com/svg?repos=KJGX66F/usque-custom-pro&type=Date)](https://star-history.com/#KJGX66F/usque-custom-pro&Date)
